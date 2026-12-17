@@ -1,0 +1,9 @@
+{
+  "name": "pr-review",
+  "version": "1.0.0",
+  "description": "Adversarial multi-agent PR review for Claude Code: reviewers, a fresh-eyes outsider and a skeptic that refutes weak findings; optional inline comments and a fix-until-green loop.",
+  "author": { "name": "Suhail Ansari" },
+  "repository": "https://github.com/suhail-ansari/pr-review-skill",
+  "license": "MIT",
+  "keywords": ["code-review", "pull-request", "github", "multi-agent"]
+}

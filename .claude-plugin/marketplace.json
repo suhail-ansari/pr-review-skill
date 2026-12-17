@@ -1,0 +1,14 @@
+{
+  "name": "pr-review-skill",
+  "description": "Adversarial multi-agent PR review skill for Claude Code.",
+  "owner": {
+    "name": "Suhail Ansari"
+  },
+  "plugins": [
+    {
+      "name": "pr-review",
+      "source": "./",
+      "description": "Adversarial multi-agent PR review with optional inline comments and a fix-until-green loop."
+    }
+  ]
+}
