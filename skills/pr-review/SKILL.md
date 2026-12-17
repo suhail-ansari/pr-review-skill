@@ -146,7 +146,7 @@ Run the workflow with one target per PR. A single small PR still goes through it
 - Re-read every `high` and every `confirmed` claim against the code. You are the last skeptic.
 - Drop nits and duplicates of existing threads.
 - Edit each correctness summary into `<scratch>/correctness-<N>.md`. Check its "verified" claims against the code, and cut any mismatch a skeptic refuted or that is already an inline comment. Start with a bold **Correctness check.** lead, keep it under 200 words; `{n}` expands to the inline comment count. If the PR has no surviving findings and the summary found nothing wrong, skip the file.
-- Save the survivors to `<scratch>/findings.json` and validate the anchors (lines must sit inside the diff hunks, RIGHT side):
+- Save **all** findings to `<scratch>/findings.json`, refuted ones included (see **The report** for the fields), and validate the anchors (lines must sit inside the diff hunks, RIGHT side):
 
 ```bash
 python3 -I <skill_dir>/scripts/pr_review.py check --repo <owner>/<repo> --scratch <scratch>
@@ -171,9 +171,9 @@ It posts one review per PR with `event: COMMENT`. The review body is `correctnes
 - Never "request changes".
 - Approve only when the user asks, with `gh pr review N -R <repo> --approve --body "<body>"`, e.g. "Approving. Please go through the inline comments from the earlier review before merging." or "Approving — <one-line verdict>." If a `high` finding is still open, name it: "…fix X before merge."
 
-### 5. Report in chat
+### 5. Report
 
-For each PR: a linked header with the comment count, one plain-language line per finding grouped by severity, then the correctness verdict in one line. End with a **Not posted** line: what the skeptics refuted, and why, one line each.
+Print **the report** (below).
 
 ## Mode B — self-review
 
@@ -186,10 +186,10 @@ Run the workflow with `targets: [{label: "HEAD", ref: "HEAD", base: "<base>", fo
 - **PR shape:** one logical problem per PR; if more, say how to split or stack it.
 - **Description:** if a PR exists, its description matches the code.
 
-Give the outsider's correctness summary in chat; it is the best check that the description and spec match the code. Also run the repo's checks locally on the changed files (see the custom instructions, then its CLAUDE.md, CONTRIBUTING, Makefile, package scripts or CI config).
+Save the outsider's correctness summary to `<scratch>/correctness-HEAD.md`; it is the best check that the description and spec match the code. Save every finding to `<scratch>/findings.json` with `target: "HEAD"`. Also run the repo's checks locally on the changed files (see the custom instructions, then its CLAUDE.md, CONTRIBUTING, Makefile, package scripts or CI config).
 
 Then, by `fix_loop`:
-- `off`: report findings in chat in the comment format and fix only when asked.
+- `off`: print **the report** and fix only when asked.
 - `local` / `push`: run **the fix loop** below.
 
 If the branch already has a PR and `inline_comments` is `post` or `show`, post only what is still open at the end (after the loop, if it ran), using `fetch`/`check`/`post` with the PR number as the label.
@@ -206,7 +206,7 @@ python3 -I <skill_dir>/scripts/pr_review.py threads --repo <owner>/<repo> --pr N
    - **Valid:** make the smallest fix that fully addresses it.
    - **Partly valid or wrong:** draft a reply that says why, citing the code. Civil and brief.
    - **Valid but out of scope:** propose a follow-up PR or ticket instead of widening this one.
-3. Show a table: thread → verdict → fix or reply. Replies are 1–3 sentences, no thanks-boilerplate.
+3. Show a table: thread → verdict → fix or reply. Replies are 1–3 sentences, no thanks-boilerplate. With the fix loop on, record each valid thread in `findings.json` (anchored at the thread's `path:line`, `verdict: "confirmed"`) so it appears in **the report**.
 4. With `fix_loop` `local` or `push`, apply the fixes through **the fix loop**; the valid threads are round 1's findings, and later rounds add the workflow's own review of the fixes plus any new bot threads.
 5. Ask before posting replies (`gh api -X POST repos/<repo>/pulls/N/comments/<id>/replies -f body=...`) and before resolving threads (`gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`). Ask once, at the end, with the full table.
 
@@ -234,4 +234,19 @@ Runs on the user's own branch only, in their current checkout, which must alread
 
 **Stop** when green, when `max_iterations` is reached, or when a round makes no progress (a finding comes back after its fix, or nothing could be fixed). Don't keep going past a stop to chase a clean run.
 
-**Report:** one line per round (findings fixed, commit, checks), then what's left: open findings with why they weren't fixed, decisions for the user, and CI status. In `local` mode, end by saying the commits are local and unpushed.
+**Report:** keep `findings.json` current across rounds (new findings appended, `status` updated), then print **the report**. After it, add one line per round (findings fixed, commit, checks), the decisions waiting on the user, and CI status. In `local` mode, end by saying the commits are local and unpushed.
+
+## The report
+
+Every review ends with the same report, printed by the script so its layout never varies. Don't summarize or reformat it; paste its output into chat as is, then add anything else (round log, decisions, questions) after it.
+
+```bash
+python3 -I <skill_dir>/scripts/pr_review.py report --repo <owner>/<repo> --scratch <scratch>
+```
+
+It reads `<scratch>/findings.json`, `correctness-<label>.md`, `meta-<label>.json` and the post records, prints Markdown and also writes it to `<scratch>/report.md`:
+
+1. A table with one row per target: high, medium and low counts, dropped count, and review state (posted with link, dry run, or not posted).
+2. Per target: **Summary** (the correctness file, or a one-line default), **Findings** numbered in a fixed order (severity, then confirmed before plausible, then file and line), each with `file:line`, verdict, status and the full comment, then **Dropped** (refuted or set aside, with the reason).
+
+Fields in each `findings.json` entry: `target`, `file`, `line`, `severity`, `title`, `body`, `verdict` (`confirmed` / `plausible` / `refuted`), plus optional `reason` (why it was dropped) and `status` (`open` by default; `fixed in <sha>`, `decision` or `won't fix` in the fix loop). Findings you drop yourself in step 3 are `refuted` with a reason such as "duplicate of an existing thread".

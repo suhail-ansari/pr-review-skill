@@ -95,6 +95,15 @@ Defaults live in `~/.claude/pr-review.json`:
 
 Delete the file to be asked again. In a run that can't ask (a scheduled task, for example), `ask` means nothing is posted or pushed.
 
+### The report
+
+Every run ends with the same Markdown report, printed by the helper script so the layout never changes:
+
+- a table with one row per PR: high / medium / low counts, how many findings were dropped, and whether the review was posted (with a link);
+- per PR, a **Summary** (the outsider's correctness check), the **Findings** in a fixed order (severity, then confirmed before plausible, then file and line), each with `file:line`, verdict, status and the full comment, and the **Dropped** findings with the reason.
+
+It's also saved as `report.md` in the run's scratch folder, so you can paste it into Slack or a ticket.
+
 ### Add your own instructions
 
 The skill is generic. Teach it your codebase, your team's rules and your comment style with plain Markdown files:

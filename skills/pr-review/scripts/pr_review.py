@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pr-review helpers: fetch PR context, check comment anchors, post one review per PR, list threads."""
+"""pr-review helpers: fetch PR context, check comment anchors, post one review per PR, print the report, list threads."""
 import argparse
 import json
 import re
@@ -82,10 +82,15 @@ def right_ranges(base, ref, path):
     return [(int(s), int(s) + int(c if c is not None else 1) - 1) for s, c in HUNK.findall(diff) if c != "0"]
 
 
+def postable(f):
+    # Refuted findings and ones the fix loop already fixed are never posted.
+    return f.get("verdict") != "refuted" and not (f.get("status") or "open").startswith("fixed")
+
+
 def check_findings(scratch, findings):
     bad = []
     for f in findings:
-        if f.get("verdict") == "refuted":
+        if not postable(f):
             continue
         meta = load_meta(scratch, f["target"])
         ranges = right_ranges(meta["base_ref"], f"pr/{f['target']}", f["file"])
@@ -99,7 +104,7 @@ def check(a):
     bad = check_findings(a.scratch, findings)
     for f, ranges in bad:
         print(f"OUTSIDE DIFF  #{f['target']} {f['file']}:{f['line']}  hunks={ranges}  — {f['title']}")
-    live = [f for f in findings if f.get("verdict") != "refuted"]
+    live = [f for f in findings if postable(f)]
     print(f"{len(live) - len(bad)}/{len(live)} anchors OK")
     sys.exit(1 if bad else 0)
 
@@ -113,7 +118,7 @@ def post(a):
 
     by_pr = {}
     for f in findings:
-        if f["verdict"] == "refuted":
+        if not postable(f):
             continue
         tag = " (plausible, not reproduced)" if f["verdict"] == "plausible" else ""
         body = f"**[{f['severity']}] {f['title']}**{tag}\n\n{f['body']}"
@@ -140,7 +145,78 @@ def post(a):
                 print(f"   {c['path']}:{c['line']}  {c['body'].splitlines()[0]}")
             continue
         r = json.loads(sh("gh", "api", "-X", "POST", f"repos/{a.repo}/pulls/{n}/reviews", "--input", str(path)))
+        (Path(a.scratch) / f"posted-{n}.txt").write_text(r.get("html_url") or "posted")
         print(f"#{n}: posted {len(comments)} comment(s) -> {r.get('html_url')}")
+
+
+SEV = {"high": 0, "medium": 1, "low": 2}
+VERDICT = {"confirmed": 0, "plausible": 1, "unverified": 2}
+
+
+def report(a):
+    """Print the fixed-format report from findings.json, correctness-*.md and meta/posted files."""
+    sc = Path(a.scratch)
+    fpath = Path(a.findings) if a.findings else sc / "findings.json"
+    findings = json.loads(fpath.read_text()) if fpath.exists() else []
+    labels = {str(f["target"]) for f in findings}
+    labels |= {p.stem.removeprefix("correctness-") for p in sc.glob("correctness-*.md")}
+    labels |= {p.stem.removeprefix("meta-") for p in sc.glob("meta-*.json")}
+    # PR numbers in numeric order, then any other labels (e.g. HEAD).
+    order = sorted(labels, key=lambda x: (not x.isdigit(), int(x) if x.isdigit() else 0, x))
+
+    def meta(n):
+        m = sc / f"meta-{n}.json"
+        return json.loads(m.read_text()) if m.exists() else {}
+
+    def name(n):
+        m = meta(n)
+        return f"[#{n}]({m['url']})" if m.get("url") else (f"#{n}" if n.isdigit() else n)
+
+    def review_state(n):
+        if (p := sc / f"posted-{n}.txt").exists():
+            url = p.read_text().strip()
+            return f"[posted]({url})" if url.startswith("http") else "posted"
+        return "dry run" if (sc / f"review-{n}.json").exists() else "not posted"
+
+    def where(f):
+        return f"`{f['file']}:{f['line']}`"
+
+    live = lambda n: sorted(
+        (f for f in findings if str(f["target"]) == n and f.get("verdict") != "refuted"),
+        key=lambda f: (SEV.get(f["severity"], 9), VERDICT.get(f.get("verdict"), 9), f["file"], f["line"]))
+    dropped = lambda n: sorted(
+        (f for f in findings if str(f["target"]) == n and f.get("verdict") == "refuted"),
+        key=lambda f: (f["file"], f["line"]))
+
+    out = [f"# PR review: {a.repo}" if a.repo else "# PR review", "",
+           "| Target | Title | High | Medium | Low | Dropped | Review |", "|---|---|---|---|---|---|---|"]
+    if not order:
+        out = out[:2] + ["Nothing reviewed: no findings, correctness or meta files in this scratch directory."]
+    for n in order:
+        fs = live(n)
+        c = {k: sum(f["severity"] == k for f in fs) for k in SEV}
+        out.append(f"| {name(n)} | {meta(n).get('title', '')} | {c['high']} | {c['medium']} | {c['low']} "
+                   f"| {len(dropped(n))} | {review_state(n)} |")
+
+    for n in order:
+        title = meta(n).get("title")
+        out += ["", f"## {name(n)}" + (f": {title}" if title else ""), "", "### Summary", ""]
+        cfile = sc / f"correctness-{n}.md"
+        out.append(cfile.read_text().strip().replace("{n}", str(len(live(n)))) if cfile.exists()
+                   else "No correctness issues beyond the findings below.")
+        out += ["", "### Findings", ""]
+        fs = live(n)
+        if not fs:
+            out.append("None.")
+        for i, f in enumerate(fs, 1):
+            tags = [f.get("verdict") or "unverified", f.get("status") or "open"]
+            out += [f"**{i}. [{f['severity']}] {f['title']}**", f"{where(f)} · {' · '.join(tags)}", "", f["body"].strip(), ""]
+        if dr := dropped(n):
+            out += ["### Dropped", ""]
+            out += [f"- {where(f)} [{f['severity']}] {f['title']}: {f.get('reason') or 'refuted'}" for f in dr]
+    text = "\n".join(out).rstrip() + "\n"
+    (sc / "report.md").write_text(text)
+    print(text)
 
 
 THREADS_Q = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
@@ -177,12 +253,16 @@ def main():
         if name == "post":
             s.add_argument("--post", action="store_true", help="actually post (default: dry run)")
             s.add_argument("--body", help="review body when <scratch>/correctness-N.md is absent; {n} = comment count")
+    r = sub.add_parser("report", help="print the fixed-format review report (also written to <scratch>/report.md)")
+    r.add_argument("--scratch", required=True)
+    r.add_argument("--repo", help="shown in the heading")
+    r.add_argument("--findings", help="defaults to <scratch>/findings.json")
     t = sub.add_parser("threads", help="list unresolved review threads on a PR")
     t.add_argument("--repo", required=True)
     t.add_argument("--pr", type=int, required=True)
     t.add_argument("--all", action="store_true", help="include resolved threads")
     a = p.parse_args()
-    {"fetch": fetch, "check": check, "post": post, "threads": threads}[a.cmd](a)
+    {"fetch": fetch, "check": check, "post": post, "report": report, "threads": threads}[a.cmd](a)
 
 
 if __name__ == "__main__":
