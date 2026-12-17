@@ -83,7 +83,7 @@ The first time, it also offers to save your answers as defaults. Saying it in th
 Defaults live in `~/.claude/pr-review.json`:
 
 ```json
-{ "inline_comments": "ask", "fix_loop": "ask", "max_iterations": 3 }
+{ "inline_comments": "ask", "fix_loop": "ask", "max_iterations": 3, "instructions": [] }
 ```
 
 | Key | Values |
@@ -91,8 +91,23 @@ Defaults live in `~/.claude/pr-review.json`:
 | `inline_comments` | `post`: post without asking again. `show`: show in chat, ask before posting. `never`. `ask`: ask each run. |
 | `fix_loop` | `push`: fix, commit, push and wait for CI. `local`: fix and commit, never push. `off`. `ask`. |
 | `max_iterations` | How many review-and-fix rounds the loop may run (default 3). |
+| `instructions` | Extra instruction files to load, e.g. `["~/source/team-docs/pr-review.md"]`. See below. |
 
 Delete the file to be asked again. In a run that can't ask (a scheduled task, for example), `ask` means nothing is posted or pushed.
+
+### Add your own instructions
+
+The skill is generic. Teach it your codebase, your team's rules and your comment style with plain Markdown files:
+
+| File | Who it's for |
+|---|---|
+| any path in `instructions` in `~/.claude/pr-review.json` | a team file kept in a shared repo, so it works across many repos |
+| `~/.claude/pr-review.md` | just you |
+| `.claude/pr-review.md` in a repo | everyone who reviews that repo |
+
+All that exist are loaded in that order, and later ones win on conflicts. The repo file is read from the PR's **base branch**, so a PR can't change the rules it's reviewed by. Instructions can add context, things to flag or skip, comment style, local checks, bots to treat as reviewers and PRs to leave alone. They can't remove the guardrails below.
+
+Start from [examples/pr-review.md](examples/pr-review.md).
 
 ### The fix loop
 
@@ -114,6 +129,7 @@ Each reviewed PR uses about three agents (reviewer, outsider, skeptic); each lat
 ## Files
 
 ```
+examples/pr-review.md              template for your own instructions
 skills/pr-review/
   SKILL.md                         instructions Claude follows
   references/adversarial-review.js the multi-agent review workflow
